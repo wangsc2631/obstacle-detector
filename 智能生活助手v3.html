@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🧠 智能生活助手 v3</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Arial Rounded MT Bold', 'Microsoft JhengHei', sans-serif;
+      background: linear-gradient(135deg, #74b9ff, #0984e3);
+      min-height: 100vh; padding: 15px; color: #2d3436; overflow-x: hidden;
+    }
+    .app-container {
+      max-width: 500px; margin: 0 auto; background: rgba(255,255,255,0.95);
+      border-radius: 25px; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+      position: relative; min-height: 100vh;
+    }
+    .loading-overlay {
+      position: absolute; inset: 0; background: rgba(255,255,255,0.97);
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      z-index: 1000; border-radius: 25px; text-align: center; padding: 20px;
+    }
+    .loading-spinner {
+      width: 50px; height: 50px; border: 5px solid #f3f3f3; border-top: 5px solid #00b894;
+      border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px;
+    }
+    .progress-bar { width: 80%; height: 10px; background: #dfe6e9; border-radius: 5px; overflow: hidden; margin-top: 10px; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, #00b894, #00cec9); width: 0%; transition: width .3s ease; }
+    .header {
+      text-align: center; margin-bottom: 20px; padding: 15px;
+      background: linear-gradient(135deg, #00b894, #00a085); border-radius: 20px; color: white;
+    }
+    .header h1 { font-size: 24px; margin-bottom: 5px; }
+    .header .subtitle { font-size: 16px; opacity: .9; }
+    .stats-badge { background: rgba(255,255,255,.2); padding: 5px 10px; border-radius: 15px; font-size: 12px; margin-top: 5px; display: inline-block; }
+    .main-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+    .big-button {
+      padding: 20px 15px; border: none; border-radius: 20px; font-size: 18px; font-weight: bold; cursor: pointer;
+      transition: all .3s ease; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 8px; min-height: 100px; color: white;
+    }
+    .big-button:disabled { opacity: .6; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #00cec9, #00b7c2); box-shadow: 0 5px 15px rgba(0,206,201,.3); }
+    .btn-secondary { background: linear-gradient(135deg, #fd79a8, #e84393); box-shadow: 0 5px 15px rgba(253,121,168,.3); }
+    .btn-warning { background: linear-gradient(135deg, #fdcb6e, #f39c12); box-shadow: 0 5px 15px rgba(253,203,110,.3); }
+    .btn-danger { background: linear-gradient(135deg, #e17055, #d63031); box-shadow: 0 5px 15px rgba(225,112,85,.3); }
+    .button-icon { font-size: 24px; }
+    .button-text { font-size: 16px; text-align: center; }
+    .camera-section { background: #2d3436; border-radius: 20px; overflow: hidden; margin-bottom: 20px; position: relative; }
+    #video { width: 100%; height: 260px; object-fit: contain; display: block; background: #000; }
+    #video.mirror { transform: scaleX(-1); }
+    .camera-overlay {
+      position: absolute; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,.7); color: white;
+      padding: 8px 10px; text-align: center; font-size: 14px;
+    }
+    .recognition-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 260px; pointer-events: none; overflow: hidden; }
+    .bounding-box { position: absolute; border: 2px solid #00ff00; background: rgba(0,255,0,.1); border-radius: 4px; }
+    .bounding-box.mid { border-color: #ffd93d; background: rgba(255,217,61,.1); }
+    .bounding-box.low { border-color: #ff7675; background: rgba(255,118,117,.1); }
+    .bounding-label {
+      position: absolute; background: rgba(0,0,0,.75); color: white; padding: 2px 6px; font-size: 12px;
+      border-radius: 3px; white-space: nowrap; transform: translateY(-100%);
+    }
+    .voice-alert {
+      background: linear-gradient(135deg, #6c5ce7, #a29bfe); color: white; padding: 20px; border-radius: 20px;
+      margin: 15px 0; text-align: center; font-size: 18px; min-height: 80px; display: flex; align-items: center;
+      justify-content: center; line-height: 1.4; box-shadow: 0 5px 15px rgba(108,92,231,.3);
+    }
+    .status-panel { background: rgba(116,185,255,.1); padding: 15px; border-radius: 20px; margin: 15px 0; border: 2px dashed #74b9ff; }
+    .status-item { display: flex; justify-content: space-between; padding: 8px 0; font-size: 16px; border-bottom: 1px solid rgba(116,185,255,.2); }
+    .status-item:last-child { border-bottom: none; }
+    .items-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 15px;
+      max-height: 340px; overflow-y: auto; padding-right: 5px;
+    }
+    .item-card {
+      background: white; padding: 14px 10px; border-radius: 15px; text-align: center;
+      box-shadow: 0 3px 10px rgba(0,0,0,.1); border: 2px solid #dfe6e9; cursor: pointer; transition: all .2s ease;
+    }
+    .item-card:hover { transform: translateY(-2px); }
+    .item-card.lv-high { border-color: #00b894; }
+    .item-card.lv-mid { border-color: #fdcb6e; }
+    .item-card.lv-low { border-color: #ff7675; border-style: dashed; }
+    .item-card.extra { border-style: dotted; background: #f8f9fa; }
+    .item-name { font-size: 18px; font-weight: bold; margin-bottom: 4px; }
+    .item-fine { font-size: 13px; color: #0984e3; margin-bottom: 4px; }
+    .item-confidence { font-size: 12px; color: #636e72; }
+    .category-tag { display: inline-block; background: #74b9ff; color: white; padding: 2px 8px; border-radius: 10px; font-size: 10px; margin-top: 5px; }
+    .navigation-info { background: linear-gradient(135deg, #ffeaa7, #fdcb6e); padding: 20px; border-radius: 20px; margin: 15px 0; text-align: center; }
+    .direction-arrow { font-size: 48px; margin: 10px 0; color: #d63031; animation: bounce 2s infinite; }
+    .distance-display { font-size: 24px; font-weight: bold; margin: 10px 0; }
+    .instruction-text { font-size: 18px; margin: 10px 0; }
+    .mode-indicator { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; animation: blink 2s infinite; }
+    .mode-recording { background: #e17055; } .mode-identifying { background: #00b894; }
+    .mode-navigating { background: #0984e3; } .mode-idle { background: #b2bec3; }
+    .search-box { margin: 15px 0; padding: 15px; background: rgba(255,255,255,.9); border-radius: 15px; }
+    .search-input, .setting-select {
+      width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 10px; font-size: 16px; background: white;
+    }
+    .search-input:focus, .setting-select:focus { outline: none; border-color: #00b894; }
+    .category-filter { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .category-btn { padding: 6px 12px; background: #dfe6e9; border: none; border-radius: 15px; font-size: 13px; cursor: pointer; }
+    .category-btn.active { background: #00b894; color: white; }
+    .settings-section { background: rgba(255,255,255,.9); padding: 15px; border-radius: 15px; margin: 15px 0; }
+    .settings-section label { display: block; font-size: 14px; margin-bottom: 6px; font-weight: bold; }
+    .voice-control-section { background: linear-gradient(135deg, #a29bfe, #6c5ce7); padding: 20px; border-radius: 20px; margin: 15px 0; color: white; }
+    .voice-control-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .voice-control-title { font-size: 18px; font-weight: bold; }
+    .toggle-switch { position: relative; display: inline-block; width: 60px; height: 34px; }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider { position: absolute; cursor: pointer; inset: 0; background-color: #ccc; transition: .4s; border-radius: 34px; }
+    .toggle-slider:before { position: absolute; content: ""; height: 26px; width: 26px; left: 4px; bottom: 4px; background: white; transition: .4s; border-radius: 50%; }
+    input:checked + .toggle-slider { background-color: #00b894; }
+    input:checked + .toggle-slider:before { transform: translateX(26px); }
+    .voice-status { font-size: 14px; margin-top: 10px; padding: 8px; background: rgba(255,255,255,.1); border-radius: 10px; text-align: center; }
+    .memory-section { background: linear-gradient(135deg, #a29bfe, #6c5ce7); padding: 20px; border-radius: 20px; margin: 15px 0; color: white; }
+    .history-list { max-height: 200px; overflow-y: auto; margin-top: 10px; }
+    .history-item { padding: 8px; border-bottom: 1px solid rgba(255,255,255,.1); font-size: 14px; }
+    .history-time { font-size: 12px; opacity: .8; }
+    .emergency-btn {
+      position: fixed; bottom: 20px; right: 20px; width: 64px; height: 64px; border-radius: 50%;
+      background: linear-gradient(135deg, #e17055, #d63031); color: white; border: none; font-size: 26px;
+      cursor: pointer; box-shadow: 0 5px 15px rgba(225,112,85,.4); z-index: 100; animation: heartbeat 1.5s infinite;
+    }
+    .voice-command {
+      position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.8); color: white;
+      padding: 10px 20px; border-radius: 25px; z-index: 1000; font-size: 14px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+    @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .5; } }
+    @keyframes heartbeat { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+    @media (max-width: 480px) {
+      .app-container { padding: 15px; border-radius: 20px; }
+      .big-button { padding: 15px 10px; min-height: 80px; font-size: 16px; }
+      .header h1 { font-size: 20px; }
+      .voice-alert { font-size: 16px; padding: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-container">
+    <div class="loading-overlay" id="loadingOverlay">
+      <div class="loading-spinner"></div>
+      <div id="loadingText">正在載入智能系統...</div>
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    </div>
+
+    <div class="voice-command" id="voiceCommand" style="display:none;">🎤 語音命令接收中...</div>
+
+    <div class="header">
+      <h1>🧠 智能生活助手</h1>
+      <div class="subtitle">AI 物品辨識 • 失智症輔助</div>
+      <div class="stats-badge" id="statsBadge">物體偵測 + 分區掃描 + 多幀驗證</div>
+    </div>
+
+    <div id="voiceAlert" class="voice-alert">👋 歡迎使用！點擊「智能識別」按鈕開始</div>
+
+    <div class="main-controls">
+      <button class="big-button btn-primary" id="recognitionBtn">
+        <span class="button-icon">🔍</span><span class="button-text">智能識別</span>
+      </button>
+      <button class="big-button btn-secondary" id="continuousBtn">
+        <span class="button-icon">🔄</span><span class="button-text">連續識別</span>
+      </button>
+      <button class="big-button btn-warning" id="homeBtn">
+        <span class="button-icon">🏠</span><span class="button-text">設定家的位置</span>
+      </button>
+      <button class="big-button btn-danger" id="navBtn">
+        <span class="button-icon">🧭</span><span class="button-text">導航回家</span>
+      </button>
+    </div>
+
+    <div class="camera-section">
+      <video id="video" autoplay playsinline muted></video>
+      <div class="recognition-overlay" id="recognitionOverlay"></div>
+      <div class="camera-overlay" id="cameraOverlay">鏡頭準備中...</div>
+    </div>
+
+    <div class="settings-section">
+      <label for="sensitivity">辨識嚴格度（越嚴格越準，越寬鬆越不會漏）</label>
+      <select id="sensitivity" class="setting-select">
+        <option value="0.65">嚴格 — 只顯示很有把握的物品</option>
+        <option value="0.5" selected>標準</option>
+        <option value="0.35">寬鬆 — 盡量多找，可能有誤判</option>
+      </select>
+    </div>
+
+    <div class="voice-control-section">
+      <div class="voice-control-header">
+        <div class="voice-control-title">🎤 語音控制</div>
+        <label class="toggle-switch">
+          <input type="checkbox" id="voiceControlToggle">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+      <div class="voice-status" id="voiceStatus">語音控制已關閉</div>
+      <div style="font-size:12px;margin-top:10px;opacity:.85;">
+        支援命令：「開始識別」、「這是什麼」、「連續識別」、「設定家的位置」、「導航回家」、「停止」、「關閉語音」、「開啟語音」、「再說一次」
+      </div>
+    </div>
+
+    <div class="search-box">
+      <input type="text" class="search-input" placeholder="🔍 搜尋物品名稱..." id="searchInput">
+      <div class="category-filter" id="categoryFilter"></div>
+    </div>
+
+    <div class="status-panel">
+      <div class="status-item"><span><span class="mode-indicator mode-idle" id="modeIndicator"></span>當前模式:</span><span id="currentMode">待機中</span></div>
+      <div class="status-item"><span>識別物品數:</span><span id="itemCount">0</span></div>
+      <div class="status-item"><span>家的位置:</span><span id="homeStatus">未設定</span></div>
+      <div class="status-item"><span>辨識引擎:</span><span id="engineStatus">載入中</span></div>
+    </div>
+
+    <div id="itemsContainer" class="items-grid">
+      <div class="item-card" style="background:#f1f2f6;color:#636e72;grid-column:1/-1;">
+        <div class="item-name">等待識別...</div>
+        <div class="item-confidence">請把物品放在畫面中央，光線充足</div>
+      </div>
+    </div>
+
+    <div id="navigationPanel" class="navigation-info" style="display:none;">
+      <div class="direction-arrow" id="directionArrow">↑</div>
+      <div class="distance-display" id="distanceDisplay">-- 公尺</div>
+      <div class="instruction-text" id="turnInstruction">準備開始導航...</div>
+    </div>
+
+    <div class="memory-section" id="memorySection" style="display:none;">
+      <h3 style="margin-bottom:10px;">📝 近期識別記錄</h3>
+      <div class="history-list" id="historyList"></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:15px;">
+      <button class="big-button" id="repeatBtn" style="background:#a29bfe;"><span class="button-icon">🔊</span><span class="button-text">重複提示</span></button>
+      <button class="big-button" id="voiceToggleBtn" style="background:#fd79a8;"><span class="button-icon">🔇</span><span class="button-text">關閉語音</span></button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:15px;">
+      <button class="big-button" id="memoryBtn" style="background:#00b894;"><span class="button-icon">🧠</span><span class="button-text">記憶記錄</span></button>
+      <button class="big-button" id="clearBtn" style="background:#636e72;"><span class="button-icon">🗑️</span><span class="button-text">清除記錄</span></button>
+    </div>
+    <div style="margin-top:15px;">
+      <button class="big-button" id="emergencySetBtn" style="background:#e17055;width:100%;min-height:70px;"><span class="button-icon">📞</span><span class="button-text" id="emergencySetText">設定緊急聯絡人電話</span></button>
+    </div>
+  </div>
+
+  <button class="emergency-btn" id="emergencyBtn" aria-label="緊急求助">🆘</button>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ============ 工具 ============ */
+  const $ = id => document.getElementById(id);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  /* ============ 物品資料庫 ============ */
+  // COCO-SSD 的 80 類（可框出位置）：英文 → [中文, 分類]
+  const COCO = {
+    'person':['人','人物動物'],'bicycle':['腳踏車','交通工具'],'car':['汽車','交通工具'],'motorcycle':['摩托車','交通工具'],
+    'airplane':['飛機','交通工具'],'bus':['公車','交通工具'],'train':['火車','交通工具'],'truck':['卡車','交通工具'],
+    'boat':['船','交通工具'],'traffic light':['紅綠燈','戶外'],'fire hydrant':['消防栓','戶外'],'stop sign':['停止標誌','戶外'],
+    'parking meter':['停車計費器','戶外'],'bench':['長椅','戶外'],'bird':['鳥','人物動物'],'cat':['貓','人物動物'],
+    'dog':['狗','人物動物'],'horse':['馬','人物動物'],'sheep':['羊','人物動物'],'cow':['牛','人物動物'],
+    'elephant':['大象','人物動物'],'bear':['熊','人物動物'],'zebra':['斑馬','人物動物'],'giraffe':['長頸鹿','人物動物'],
+    'backpack':['背包','服飾配件'],'umbrella':['雨傘','日用品'],'handbag':['手提包','服飾配件'],'tie':['領帶','服飾配件'],
+    'suitcase':['行李箱','服飾配件'],'frisbee':['飛盤','運動玩具'],'skis':['滑雪板','運動玩具'],'snowboard':['單板滑雪板','運動玩具'],
+    'sports ball':['球','運動玩具'],'kite':['風箏','運動玩具'],'baseball bat':['球棒','運動玩具'],'baseball glove':['棒球手套','運動玩具'],
+    'skateboard':['滑板','運動玩具'],'surfboard':['衝浪板','運動玩具'],'tennis racket':['網球拍','運動玩具'],
+    'bottle':['瓶子','廚房用品'],'wine glass':['酒杯','廚房用品'],'cup':['杯子','廚房用品'],'fork':['叉子','廚房用品'],
+    'knife':['刀子','廚房用品'],'spoon':['湯匙','廚房用品'],'bowl':['碗','廚房用品'],'banana':['香蕉','食物'],
+    'apple':['蘋果','食物'],'sandwich':['三明治','食物'],'orange':['柳橙','食物'],'broccoli':['花椰菜','食物'],
+    'carrot':['紅蘿蔔','食物'],'hot dog':['熱狗','食物'],'pizza':['披薩','食物'],'donut':['甜甜圈','食物'],'cake':['蛋糕','食物'],
+    'chair':['椅子','家具'],'couch':['沙發','家具'],'potted plant':['盆栽','家具'],'bed':['床','家具'],'dining table':['餐桌','家具'],
+    'toilet':['馬桶','日用品'],'tv':['電視','電子產品'],'laptop':['筆記型電腦','電子產品'],'mouse':['滑鼠','電子產品'],
+    'remote':['遙控器','電子產品'],'keyboard':['鍵盤','電子產品'],'cell phone':['手機','電子產品'],'microwave':['微波爐','廚房用品'],
+    'oven':['烤箱','廚房用品'],'toaster':['烤麵包機','廚房用品'],'sink':['水槽','日用品'],'refrigerator':['冰箱','廚房用品'],
+    'book':['書','辦公文具'],'clock':['時鐘','日用品'],'vase':['花瓶','家具'],'scissors':['剪刀','辦公文具'],
+    'teddy bear':['泰迪熊','運動玩具'],'hair drier':['吹風機','日用品'],'toothbrush':['牙刷','日用品']
+  };
+  const CATEGORIES = ['人物動物','交通工具','家具','電子產品','廚房用品','食物','服飾配件','運動玩具','辦公文具','日用品','戶外','輔助判斷'];
+  const DANGEROUS = new Set(['knife','scissors','oven','microwave','toaster']);
+
+  // ImageNet 1000 類中的常見居家物品（用於裁切後的細部判斷）：英文同義詞 → 中文
+  const FINE = {
+    'coffee mug':'馬克杯','cup':'杯子','water bottle':'水壺','wine bottle':'酒瓶','beer bottle':'啤酒瓶','pop bottle':'寶特瓶',
+    'soda bottle':'汽水瓶','pill bottle':'藥罐','water jug':'水壺','thermos':'保溫瓶','teapot':'茶壺','coffeepot':'咖啡壺',
+    'espresso maker':'咖啡機','frying pan':'平底鍋','skillet':'平底鍋','wok':'炒鍋','dutch oven':'燉鍋','caldron':'大鍋',
+    'plate':'盤子','soup bowl':'湯碗','mixing bowl':'調理盆','ladle':'湯勺','spatula':'鍋鏟','wooden spoon':'木湯匙',
+    'cleaver':'菜刀','meat cleaver':'菜刀','letter opener':'拆信刀','paper knife':'拆信刀','corkscrew':'開瓶器','can opener':'開罐器',
+    'refrigerator':'冰箱','icebox':'冰箱','microwave':'微波爐','microwave oven':'微波爐','stove':'爐子','toaster':'烤麵包機',
+    'dishwasher':'洗碗機','washer':'洗衣機','washing machine':'洗衣機','electric fan':'電風扇','blower':'電風扇','space heater':'電暖器',
+    'iron':'熨斗','smoothing iron':'熨斗','hair dryer':'吹風機','blow dryer':'吹風機','television':'電視','monitor':'螢幕',
+    'screen':'螢幕','desktop computer':'桌上型電腦','laptop':'筆記型電腦','notebook':'筆記型電腦','mouse':'滑鼠','computer mouse':'滑鼠',
+    'computer keyboard':'鍵盤','remote control':'遙控器','remote':'遙控器','cellular telephone':'手機','cellphone':'手機',
+    'mobile phone':'手機','dial telephone':'撥盤電話','ipod':'隨身聽','digital watch':'電子錶','digital clock':'電子鐘',
+    'analog clock':'指針時鐘','wall clock':'掛鐘','stopwatch':'碼錶','sunglasses':'太陽眼鏡','sunglass':'太陽眼鏡','lipstick':'口紅',
+    'face powder':'蜜粉','perfume':'香水','hair spray':'髮膠','lotion':'乳液','sunscreen':'防曬乳','toilet tissue':'衛生紙',
+    'paper towel':'紙巾','bath towel':'浴巾','soap dispenser':'給皂器','band aid':'OK繃','stethoscope':'聽診器',
+    'umbrella':'雨傘','backpack':'背包','purse':'手提包','wallet':'皮夾','billfold':'皮夾','running shoe':'運動鞋','loafer':'樂福鞋',
+    'sandal':'涼鞋','clog':'木屐','cowboy boot':'靴子','sock':'襪子','jean':'牛仔褲','sweatshirt':'運動衫','jersey':'T恤',
+    't-shirt':'T恤','cardigan':'開襟毛衣','trench coat':'風衣','suit':'西裝','bow tie':'領結','windsor tie':'領帶','miniskirt':'短裙',
+    'cowboy hat':'牛仔帽','crash helmet':'安全帽','necklace':'項鍊','pillow':'枕頭','quilt':'棉被','comforter':'棉被','studio couch':'沙發床',
+    'rocking chair':'搖椅','folding chair':'折疊椅','barber chair':'理髮椅','park bench':'公園長椅','table lamp':'桌燈','lampshade':'燈罩',
+    'desk':'書桌','file cabinet':'檔案櫃','bookcase':'書櫃','wardrobe':'衣櫃','closet':'衣櫃','dining table':'餐桌','candle':'蠟燭',
+    'vase':'花瓶','flowerpot':'花盆','book jacket':'書','comic book':'漫畫書','binder':'活頁夾','envelope':'信封','ballpoint':'原子筆',
+    'ballpen':'原子筆','fountain pen':'鋼筆','pencil box':'鉛筆盒','rubber eraser':'橡皮擦','pencil sharpener':'削鉛筆機','rule':'尺',
+    'ruler':'尺','padlock':'掛鎖','combination lock':'密碼鎖','lighter':'打火機','broom':'掃帚','mop':'拖把','bucket':'水桶','pail':'水桶',
+    'plunger':'馬桶吸盤','washbasin':'洗臉盆','bathtub':'浴缸','toilet seat':'馬桶座','trash can':'垃圾桶','ashcan':'垃圾桶',
+    'garbage can':'垃圾桶','wastebin':'垃圾桶','plastic bag':'塑膠袋','shopping basket':'購物籃','shopping cart':'購物車','crutch':'拐杖',
+    'banana':'香蕉','orange':'柳橙','lemon':'檸檬','strawberry':'草莓','pineapple':'鳳梨','pomegranate':'石榴','fig':'無花果',
+    'granny smith':'青蘋果','jackfruit':'波羅蜜','broccoli':'花椰菜','cauliflower':'白花椰菜','cucumber':'小黃瓜','zucchini':'櫛瓜',
+    'bell pepper':'甜椒','mushroom':'蘑菇','head cabbage':'高麗菜','corn':'玉米','pizza':'披薩','cheeseburger':'起司漢堡',
+    'hotdog':'熱狗','burrito':'墨西哥捲餅','bagel':'貝果','pretzel':'椒鹽脆餅','french loaf':'法國麵包','ice cream':'冰淇淋',
+    'meat loaf':'肉糕','hot pot':'火鍋','espresso':'濃縮咖啡','red wine':'紅酒','eggnog':'蛋酒'
+  };
+
+  // ===== 擴充詞庫（ImageNet 類別英文名 → 中文），涵蓋家用、工具、樂器、衣物、動物、食物、場所等 =====
+  Object.assign(FINE, {
+    // 廚房 / 餐具
+    'measuring cup':'量杯','beaker':'燒杯','cocktail shaker':'調酒器','tray':'托盤','strainer':'濾網','colander':'濾盆','whisk':'打蛋器',
+    'rotisserie':'烤肉架','waffle iron':'鬆餅機','crock pot':'慢燉鍋','pitcher':'水壺','jug':'水壺','goblet':'高腳杯','beer glass':'啤酒杯',
+    'tub':'大桶','vat':'大桶','barrel':'木桶','milk can':'牛奶罐','tin can':'罐頭','dishrag':'抹布','dishcloth':'抹布','plate rack':'碗架',
+    'mortar':'研缽','pot':'鍋子','saltshaker':'鹽罐','salt shaker':'鹽罐','chopstick':'筷子','menu':'菜單','tableware':'餐具',
+    // 家具 / 寢具 / 窗簾
+    'four-poster':'四柱床','crib':'嬰兒床','cradle':'搖籃','bassinet':'搖籃','chiffonier':'五斗櫃','china cabinet':'瓷器櫃',
+    'entertainment center':'電視櫃','medicine chest':'藥櫃','mosquito net':'蚊帳','window shade':'窗簾','window screen':'紗窗',
+    'curtain':'窗簾','shower curtain':'浴簾','doormat':'門墊','sleeping bag':'睡袋','swing':'鞦韆','throne':'王座','stool':'凳子',
+    'sliding door':'拉門','screen door':'紗門','dining table':'餐桌','folding chair':'折疊椅','barber chair':'理髮椅',
+    // 電子 / 家電
+    'radio':'收音機','tape player':'錄音機','cassette player':'卡帶播放機','cd player':'CD播放機','loudspeaker':'喇叭','speaker':'喇叭',
+    'microphone':'麥克風','mic':'麥克風','headphone':'耳機','earphone':'耳機','headset':'耳機','joystick':'搖桿','projector':'投影機',
+    'printer':'印表機','photocopier':'影印機','modem':'數據機','hard disc':'硬碟','hard disk':'硬碟','pay-phone':'公用電話',
+    'reflex camera':'單眼相機','polaroid camera':'拍立得','lens cap':'鏡頭蓋','tripod':'三腳架','binoculars':'望遠鏡','loupe':'放大鏡',
+    'magnifying glass':'放大鏡','crt screen':'映像管螢幕','space bar':'空白鍵','trackball':'軌跡球','oscilloscope':'示波器',
+    'electric switch':'電燈開關','switch':'開關','hand-held computer':'掌上型電腦','power drill':'電鑽','air conditioner':'冷氣機',
+    'spotlight':'聚光燈','solar dish':'太陽能集熱盤','sewing machine':'縫紉機','loom':'織布機','vacuum':'吸塵器','vacuum cleaner':'吸塵器',
+    'electric guitar':'電吉他','acoustic guitar':'木吉他','hourglass':'沙漏','sundial':'日晷','scale':'磅秤','abacus':'算盤',
+    'slide rule':'計算尺','barometer':'氣壓計','thermometer':'溫度計',
+    // 衣物 / 配件
+    'overskirt':'長裙','kimono':'和服','abaya':'長袍','poncho':'斗篷','fur coat':'毛皮大衣','lab coat':'實驗袍','academic gown':'學士袍',
+    'bikini':'比基尼','swimming trunks':'泳褲','maillot':'泳衣','diaper':'尿布','pajama':'睡衣','pyjama':'睡衣','apron':'圍裙','bib':'圍兜',
+    'neck brace':'護頸','stole':'披肩','mitten':'連指手套','christmas stocking':'聖誕襪','sombrero':'寬邊帽','swimming cap':'泳帽',
+    'shower cap':'浴帽','bonnet':'軟帽','ski mask':'滑雪面罩','gasmask':'防毒面具','gas mask':'防毒面具','football helmet':'美式足球頭盔',
+    'hard hat':'安全帽','bulletproof vest':'防彈背心','wig':'假髮','mailbag':'郵袋','pencil case':'鉛筆盒','hair slide':'髮夾',
+    'safety pin':'安全別針','pin':'別針','thimble':'頂針','velvet':'絨布','wool':'毛線','knee pad':'護膝','sarong':'沙龍裙',
+    'brassiere':'內衣','bra':'內衣','hoopskirt':'蓬裙','gown':'禮服','fur':'毛皮',
+    // 文具 / 書報
+    'quill':'羽毛筆','quill pen':'羽毛筆','paintbrush':'畫筆','crossword puzzle':'填字遊戲','jigsaw puzzle':'拼圖','pop-up book':'立體書',
+    'notebook':'筆記本','scrapbook':'剪貼簿','album':'相簿','photo album':'相簿','newspaper':'報紙','magazine':'雜誌','paper':'紙張',
+    // 工具 / 居家維修
+    'hammer':'鐵鎚','screwdriver':'螺絲起子','screw':'螺絲','nail':'釘子','wrench':'扳手','pliers':'鉗子','chain saw':'鏈鋸',
+    'hatchet':'手斧','plane':'刨刀','shovel':'鏟子','lawn mower':'割草機','wheelbarrow':'手推車','chain':'鐵鏈','flashlight':'手電筒',
+    'torch':'手電筒','matchstick':'火柴','safe':'保險箱','lock':'鎖','hook':'掛鉤','ladder':'梯子','nail clipper':'指甲剪',
+    'pick':'撥片','axe':'斧頭','oil filter':'機油濾芯','jack-o-lantern':'南瓜燈','lantern':'燈籠','street sign':'路標',
+    'rain barrel':'雨水桶','garden hose':'水管','hose':'水管','sprinkler':'灑水器',
+    // 衛浴 / 保健
+    'hair spray':'髮膠','face powder':'蜜粉','petri dish':'培養皿','oxygen mask':'氧氣面罩','pill bottle':'藥罐','crutch':'拐杖',
+    'cane':'拐杖','walker':'助行器','wheelchair':'輪椅','stretcher':'擔架','sunscreen':'防曬乳','suntan lotion':'防曬乳',
+    'toothpaste':'牙膏','soap':'肥皂','shampoo':'洗髮精','razor':'刮鬍刀','hair brush':'梳子','comb':'梳子','tissue':'面紙',
+    // 樂器
+    'grand piano':'三角鋼琴','upright piano':'直立鋼琴','piano':'鋼琴','violin':'小提琴','cello':'大提琴','harp':'豎琴','flute':'長笛',
+    'oboe':'雙簧管','bassoon':'低音管','sax':'薩克斯風','saxophone':'薩克斯風','trombone':'長號','cornet':'短號','french horn':'法國號',
+    'drum':'鼓','drumstick':'鼓棒','maraca':'沙鈴','harmonica':'口琴','accordion':'手風琴','banjo':'五弦琴','ocarina':'陶笛',
+    'panpipe':'排笛','gong':'鑼','steel drum':'鋼鼓','bassoon':'低音管','chime':'風鈴',
+    // 運動 / 玩具
+    'basketball':'籃球','soccer ball':'足球','tennis ball':'網球','volleyball':'排球','golf ball':'高爾夫球','ping-pong ball':'乒乓球',
+    'rugby ball':'橄欖球','baseball':'棒球','croquet ball':'槌球','punching bag':'沙袋','dumbbell':'啞鈴','barbell':'槓鈴','racket':'球拍',
+    'racquet':'球拍','ski':'滑雪板','puck':'冰球','balloon':'氣球','pinwheel':'風車','bubble':'泡泡','teddy':'泰迪熊','toy':'玩具',
+    'jigsaw':'拼圖','dumbbell':'啞鈴','balance beam':'平衡木','parallel bars':'雙槓','horizontal bar':'單槓','swab':'棉棒',
+    // 交通工具
+    'sports car':'跑車','convertible':'敞篷車','minivan':'休旅車','jeep':'吉普車','limousine':'加長禮車','cab':'計程車','police van':'警車',
+    'ambulance':'救護車','fire engine':'消防車','garbage truck':'垃圾車','tow truck':'拖吊車','pickup':'小貨車','trailer truck':'聯結車',
+    'moving van':'搬家車','school bus':'校車','trolleybus':'無軌電車','minibus':'小巴','streetcar':'電車','electric locomotive':'電力機車',
+    'mountain bike':'登山車','bicycle-built-for-two':'雙人腳踏車','tricycle':'三輪車','unicycle':'獨輪車','moped':'輕型機車',
+    'motor scooter':'速克達','go-kart':'卡丁車','golfcart':'高爾夫球車','forklift':'堆高機','tractor':'拖拉機','snowplow':'除雪車',
+    'airliner':'客機','warplane':'戰鬥機','canoe':'獨木舟','speedboat':'快艇','catamaran':'雙體船','gondola':'貢多拉','lifeboat':'救生艇',
+    'liner':'郵輪','container ship':'貨櫃船','submarine':'潛水艇','schooner':'帆船','rickshaw':'人力車','horse cart':'馬車',
+    'passenger car':'客車','freight car':'貨車廂','racer':'賽車','race car':'賽車','beach wagon':'旅行車','station wagon':'旅行車',
+    // 建築 / 場所
+    'church':'教堂','mosque':'清真寺','palace':'宮殿','castle':'城堡','barn':'穀倉','boathouse':'船屋','bakery':'麵包店','barbershop':'理髮店',
+    'bookshop':'書店','bookstore':'書店','butcher shop':'肉店','candy store':'糖果店','confectionery':'糖果店','grocery store':'雜貨店',
+    'restaurant':'餐廳','tobacco shop':'菸店','cinema':'電影院','library':'圖書館','greenhouse':'溫室','lighthouse':'燈塔',
+    'suspension bridge':'吊橋','viaduct':'高架橋','dam':'水壩','fountain':'噴泉','birdhouse':'鳥屋','mobile home':'活動房屋',
+    'triumphal arch':'凱旋門','pier':'碼頭','water tower':'水塔','patio':'露台','altar':'祭壇','monastery':'修道院','prison':'監獄',
+    'planetarium':'天文館','stage':'舞台','theater curtain':'舞台布幕','shoe shop':'鞋店','toyshop':'玩具店','home theater':'家庭劇院',
+    // 戶外 / 自然
+    'daisy':'雛菊','valley':'山谷','volcano':'火山','cliff':'懸崖','seashore':'海岸','lakeside':'湖畔','alp':'高山','geyser':'間歇泉',
+    'coral reef':'珊瑚礁','sandbar':'沙洲','promontory':'岬角','mailbox':'郵筒','manhole cover':'人孔蓋','picket fence':'尖樁籬笆',
+    'chainlink fence':'鐵絲網','worm fence':'木籬笆','scoreboard':'記分板','maypole':'五月柱','totem pole':'圖騰柱','parking meter':'停車計費器',
+    'bird feeder':'餵鳥器','birdbath':'鳥浴盆','haystack':'乾草堆','cornfield':'玉米田','garden':'花園',
+    // 貓狗與寵物
+    'tabby':'虎斑貓','tiger cat':'虎斑貓','persian cat':'波斯貓','siamese cat':'暹羅貓','egyptian cat':'貓','golden retriever':'黃金獵犬',
+    'labrador retriever':'拉布拉多','german shepherd':'德國牧羊犬','pug':'巴哥犬','chihuahua':'吉娃娃','pekinese':'北京犬','shih-tzu':'西施犬',
+    'toy poodle':'貴賓犬','miniature poodle':'貴賓犬','standard poodle':'貴賓犬','maltese dog':'馬爾濟斯','beagle':'米格魯',
+    'siberian husky':'哈士奇','pomeranian':'博美','samoyed':'薩摩耶','pembroke':'柯基','french bulldog':'法國鬥牛犬','boxer':'拳師犬',
+    'rottweiler':'羅威那','doberman':'杜賓犬','great dane':'大丹犬','saint bernard':'聖伯納','dalmatian':'大麥町','hamster':'倉鼠',
+    'guinea pig':'天竺鼠','angora':'安哥拉兔','wood rabbit':'兔子','hare':'野兔','goldfish':'金魚',
+    // 鳥 / 水生 / 昆蟲 / 爬蟲 / 野生動物
+    'peacock':'孔雀','macaw':'金剛鸚鵡','african grey':'非洲灰鸚鵡','cockatoo':'白鸚鵡','lorikeet':'吸蜜鸚鵡','flamingo':'紅鶴','pelican':'鵜鶘',
+    'goose':'鵝','black swan':'黑天鵝','drake':'公鴨','hen':'母雞','cock':'公雞','ostrich':'鴕鳥','bald eagle':'白頭鷹','white stork':'白鸛',
+    'king penguin':'企鵝','toucan':'巨嘴鳥','hummingbird':'蜂鳥','robin':'知更鳥','goldfinch':'金翅雀','house finch':'家朱雀',
+    'great white shark':'大白鯊','stingray':'魟魚','jellyfish':'水母','american lobster':'龍蝦','spiny lobster':'龍蝦','dungeness crab':'螃蟹',
+    'king crab':'帝王蟹','hermit crab':'寄居蟹','crayfish':'螯蝦','sea urchin':'海膽','sea star':'海星','starfish':'海星',
+    'ladybug':'瓢蟲','monarch':'帝王斑蝶','bee':'蜜蜂','dragonfly':'蜻蜓','cockroach':'蟑螂','ant':'螞蟻','grasshopper':'蚱蜢','cricket':'蟋蟀',
+    'fly':'蒼蠅','garden spider':'園蛛','black widow':'黑寡婦蜘蛛','tarantula':'狼蛛','scorpion':'蠍子','tick':'蜱','snail':'蝸牛','slug':'蛞蝓',
+    'loggerhead':'海龜','leatherback turtle':'革龜','mud turtle':'泥龜','terrapin':'烏龜','box turtle':'箱龜','green lizard':'蜥蜴',
+    'gecko':'壁虎','common iguana':'鬣蜥','iguana':'鬣蜥','chameleon':'變色龍','nile crocodile':'鱷魚','american alligator':'短吻鱷',
+    'garter snake':'錦蛇','water snake':'水蛇','boa constrictor':'蟒蛇','king snake':'王蛇','green mamba':'綠曼巴蛇','tree frog':'樹蛙',
+    'bullfrog':'牛蛙','tailed frog':'尾蛙','lion':'獅子','tiger':'老虎','leopard':'豹','jaguar':'美洲豹','cheetah':'獵豹','brown bear':'棕熊',
+    'american black bear':'黑熊','ice bear':'北極熊','giant panda':'大熊貓','lesser panda':'小熊貓','koala':'無尾熊','zebra':'斑馬',
+    'hippopotamus':'河馬','indian elephant':'亞洲象','african elephant':'非洲象','llama':'羊駝','arabian camel':'駱駝','ox':'牛',
+    'water buffalo':'水牛','bison':'野牛','ram':'公羊','bighorn':'大角羊','ibex':'野山羊','gazelle':'瞪羚','impala':'黑斑羚','hog':'豬',
+    'wild boar':'野豬','warthog':'疣豬','gorilla':'大猩猩','chimpanzee':'黑猩猩','orangutan':'紅毛猩猩','gibbon':'長臂猿','baboon':'狒狒',
+    'macaque':'獼猴','porcupine':'豪豬','fox squirrel':'松鼠','marmot':'土撥鼠','beaver':'海狸','skunk':'臭鼬','otter':'水獺','badger':'獾',
+    'armadillo':'犰狳','sea lion':'海獅','killer whale':'虎鯨','grey whale':'灰鯨','timber wolf':'灰狼','white wolf':'白狼','coyote':'郊狼',
+    'red fox':'赤狐','arctic fox':'北極狐','lynx':'山貓','cougar':'美洲獅','meerkat':'狐獴','mongoose':'獴','horse':'馬','sorrel':'棕馬',
+    // 食物 / 飲品
+    'custard apple':'釋迦','acorn squash':'橡實南瓜','butternut squash':'奶油南瓜','spaghetti squash':'義大利麵瓜','artichoke':'朝鮮薊',
+    'cardoon':'刺菜薊','agaric':'傘菇','bolete':'牛肝菌','ear':'玉米穗','dough':'麵團','potpie':'派','mashed potato':'馬鈴薯泥',
+    'guacamole':'酪梨醬','consomme':'清湯','ice lolly':'冰棒','chocolate sauce':'巧克力醬','carbonara':'義大利麵','trifle':'蛋糕甜點',
+    'cup':'杯子','espresso':'咖啡','beer':'啤酒','wine':'葡萄酒','rice':'米飯','noodle':'麵','dumpling':'餃子','bread':'麵包',
+    'apple':'蘋果','pear':'梨子','grape':'葡萄','peach':'桃子','watermelon':'西瓜','mango':'芒果','egg':'蛋','cheese':'起司'
+  });
+
+  function fineName(className) {
+    for (const s of className.toLowerCase().split(',')) {
+      const k = s.trim();
+      if (FINE[k]) return FINE[k];
+    }
+    return null;
+  }
+
+  /* ============ 語音 ============ */
+  const VOICE_ORDER = [
+    ['voiceOff', ['關閉語音','不要說話','靜音']],
+    ['voiceOn',  ['開啟語音','打開語音','語音開啟']],
+    ['setHome',  ['設定家','記錄位置','設定位置']],
+    ['home',     ['回家','導航','帶我回家']],
+    ['continuous', ['連續','一直','持續']],
+    ['stop',     ['停止','結束','取消']],
+    ['repeat',   ['再說一次','重複','再說一遍']],
+    ['help',     ['幫助','功能','你能做什麼']],
+    ['start',    ['開始','識別','辨識','這是什麼','什麼東西']]
+  ];
+  let speaking = false, lastSpeechEnd = 0, zhVoice = null;
+  function pickVoice() {
+    if (!window.speechSynthesis) return;
+    const vs = speechSynthesis.getVoices();
+    zhVoice = vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null;
+  }
+  if (window.speechSynthesis) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+  function updateVoice(message, speak = true) {
+    $('voiceAlert').textContent = message;
+    if (speak && app.voiceEnabled && window.speechSynthesis) {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(message);
+      u.lang = 'zh-TW';
+      if (zhVoice) u.voice = zhVoice;
+      u.rate = 0.9;
+      u.onstart = () => { speaking = true; };
+      u.onend = u.onerror = () => { speaking = false; lastSpeechEnd = Date.now(); };
+      speechSynthesis.speak(u);
+    }
+  }
+
+  /* ============ 追蹤器：多幀驗證，過濾一閃而過的誤判 ============ */
+  class Tracker {
+    constructor() { this.tracks = []; this.nextId = 1; }
+    reset() { this.tracks = []; }
+    static iou(a, b) {
+      const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+      const x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+      const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+      const uni = a[2] * a[3] + b[2] * b[3] - inter;
+      return uni > 0 ? inter / uni : 0;
+    }
+    update(dets, maxMiss = 3) {
+      this.tracks.forEach(t => t.matched = false);
+      for (const d of [...dets].sort((a, b) => b.score - a.score)) {
+        let best = null, bi = 0.25;
+        for (const t of this.tracks) {
+          if (t.matched || t.cls !== d.class) continue;
+          const i = Tracker.iou(t.bbox, d.bbox);
+          if (i > bi) { bi = i; best = t; }
+        }
+        if (best) {
+          best.bbox = best.bbox.map((v, k) => v * 0.5 + d.bbox[k] * 0.5);
+          best.scores.push(d.score); if (best.scores.length > 6) best.scores.shift();
+          best.hits++; best.miss = 0; best.matched = true;
+          best.maxScore = Math.max(best.maxScore, d.score);
+        } else {
+          this.tracks.push({ id: this.nextId++, cls: d.class, bbox: [...d.bbox], scores: [d.score], hits: 1, miss: 0,
+            matched: true, maxScore: d.score, votes: {}, fineN: 0, fineAt: 0 });
+        }
+      }
+      this.tracks.forEach(t => { if (!t.matched) t.miss++; });
+      this.tracks = this.tracks.filter(t => t.miss <= maxMiss);
+    }
+    static avg(t) { return t.scores.reduce((a, b) => a + b, 0) / t.scores.length; }
+  }
+
+  // 跨類別 NMS：同一位置若被判成兩種東西（如 couch / chair），只留信心較高者
+  function crossClassNMS(dets, thr = 0.8) {
+    const sorted = [...dets].sort((a, b) => b.score - a.score), keep = [];
+    for (const d of sorted) {
+      if (!keep.some(k => k.class !== d.class && Tracker.iou(k.bbox, d.bbox) > thr)) keep.push(d);
+    }
+    return keep;
+  }
+
+  /* ============ 主程式 ============ */
+  class SmartAssistant {
+    constructor() {
+      this.detector = null; this.classifier = null;
+      this.busy = false; this.continuousMode = false; this.voiceEnabled = true;
+      this.homeLocation = null; this.isNavigating = false; this.watchId = null; this.navTimeout = null;
+      this.lastSpeechTime = 0; this.lastNavSpeech = 0;
+      this.currentCategory = '全部'; this.history = []; this.maxHistory = 20;
+      this.voiceRecognition = null; this.isListening = false; this.voiceControlEnabled = false;
+      this.cameraStream = null; this.mirrored = false;
+      this.tracker = new Tracker(); this.shownItems = []; this.announced = new Map();
+      this.frameCanvas = document.createElement('canvas');
+      this.cropCanvas = document.createElement('canvas'); this.cropCanvas.width = this.cropCanvas.height = 224;
+      this.sens = 0.5; this.emergencyNumber = '';
+    }
+
+    /* ---------- 初始化 ---------- */
+    progress(p, msg) { $('progressFill').style.width = p + '%'; $('loadingText').textContent = msg; }
+
+    async initAll() {
+      try {
+        this.progress(5, '正在初始化系統...');
+        await tf.ready();
+        this.progress(20, '正在載入物體偵測模型（較精準版本）...');
+        try { this.detector = await cocoSsd.load({ base: 'mobilenet_v2' }); }
+        catch (e) { console.warn('精準模型失敗，改用輕量版', e); this.detector = await cocoSsd.load({ base: 'lite_mobilenet_v2' }); }
+        this.progress(55, '正在載入細部判斷模型...');
+        try { this.classifier = await mobilenet.load({ version: 2, alpha: 1.0 }); }
+        catch (e) { console.warn('細部判斷模型載入失敗，僅使用偵測模型', e); }
+        $('engineStatus').textContent = this.classifier ? '偵測 + 細部判斷' : '僅偵測';
+        this.progress(75, '正在準備相機...');
+        await this.setupCamera();
+        this.progress(88, '正在暖機模型...');
+        const blank = document.createElement('canvas'); blank.width = 320; blank.height = 240;
+        await this.detector.detect(blank);
+        if (this.classifier) await this.classifier.classify(this.cropCanvas, 1);
+        this.progress(95, '正在載入設定...');
+        this.loadSavedData(); this.initCategoryFilter();
+        this.progress(100, '系統準備完成！');
+        await sleep(600);
+        $('loadingOverlay').style.display = 'none';
+        updateVoice('系統準備完成！請點擊智能識別按鈕開始');
+      } catch (err) {
+        console.error('初始化失敗:', err);
+        $('loadingText').textContent = '系統初始化失敗，請確認網路並重新整理頁面';
+        $('loadingOverlay').querySelector('.loading-spinner').style.display = 'none';
+      }
+    }
+
+    loadSavedData() {
+      try { const h = store.get('homeLocation'); if (h) { this.homeLocation = JSON.parse(h); $('homeStatus').textContent = '已設定'; } } catch (e) {}
+      try { const r = store.get('recognitionHistory'); if (r) { this.history = JSON.parse(r).slice(0, this.maxHistory); } } catch (e) {}
+      this.updateHistoryDisplay();
+      if (store.get('voiceEnabled') !== null) this.voiceEnabled = store.get('voiceEnabled') === 'true';
+      this.refreshVoiceBtn();
+      const s = store.get('sensitivity'); if (s) { this.sens = parseFloat(s) || 0.5; $('sensitivity').value = String(this.sens); }
+      this.emergencyNumber = store.get('emergencyNumber') || '';
+      this.refreshEmergencyBtn();
+      $('statsBadge').textContent = `80類框選偵測 + ${Object.keys(FINE).length} 種細部/分區辨識`;
+    }
+    saveData() {
+      store.set('homeLocation', JSON.stringify(this.homeLocation));
+      store.set('recognitionHistory', JSON.stringify(this.history));
+      store.set('voiceEnabled', this.voiceEnabled);
+      store.set('sensitivity', this.sens);
+      store.set('emergencyNumber', this.emergencyNumber);
+    }
+
+    /* ---------- 相機與畫面品質 ---------- */
+    async setupCamera() {
+      const video = $('video');
+      if (video.srcObject) return video;
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      } catch (e) {
+        try { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+        catch (e2) {
+          updateVoice('無法開啟相機，請檢查相機權限（需使用 https 或 localhost 開啟本頁）');
+          $('cameraOverlay').textContent = '相機無法使用';
+          return null;
+        }
+      }
+      video.srcObject = stream; this.cameraStream = stream;
+      const facing = stream.getVideoTracks()[0].getSettings().facingMode;
+      this.mirrored = facing === 'user';
+      video.classList.toggle('mirror', this.mirrored);
+      await new Promise(res => { if (video.readyState >= 2) res(); else video.onloadeddata = () => res(); setTimeout(res, 4000); });
+      try { await video.play(); } catch (e) {}
+      $('cameraOverlay').textContent = '鏡頭就緒';
+      return video;
+    }
+    stopCamera() {
+      if (this.cameraStream) { this.cameraStream.getTracks().forEach(t => t.stop()); this.cameraStream = null; $('video').srcObject = null; }
+    }
+    captureFrame(video) {
+      const c = this.frameCanvas;
+      if (c.width !== video.videoWidth) c.width = video.videoWidth;
+      if (c.height !== video.videoHeight) c.height = video.videoHeight;
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      return c;
+    }
+    analyzeQuality(canvas) {
+      const w = 128, h = 96, s = document.createElement('canvas'); s.width = w; s.height = h;
+      const ctx = s.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(canvas, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+      let sum = 0;
+      for (let i = 0; i < w * h; i++) { g[i] = 0.299 * d[i*4] + 0.587 * d[i*4+1] + 0.114 * d[i*4+2]; sum += g[i]; }
+      const bright = sum / (w * h);
+      let ls = 0, ls2 = 0, n = 0;
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x, l = 4 * g[i] - g[i-1] - g[i+1] - g[i-w] - g[i+w];
+        ls += l; ls2 += l * l; n++;
+      }
+      const sharp = ls2 / n - (ls / n) * (ls / n);
+      const warnings = [];
+      if (bright < 60) warnings.push('光線太暗，請開燈或移到明亮處');
+      else if (bright > 215) warnings.push('畫面太亮，請避開強光');
+      if (sharp < 15) warnings.push('畫面模糊，請拿穩手機並靠近物品');
+      return { bright, sharp, warnings };
+    }
+
+    /* ---------- 偵測核心 ---------- */
+    async detectOnce(video) {
+      const canvas = this.captureFrame(video);
+      const raw = await this.detector.detect(canvas, 25, 0.25);
+      const dets = crossClassNMS(raw.filter(d => COCO[d.class]));
+      return { canvas, dets };
+    }
+    isConfirmed(t) {
+      const avg = Tracker.avg(t);
+      return avg >= this.sens && (t.hits >= 2 || t.maxScore >= 0.8);
+    }
+    async refine(canvas, tracks) {
+      if (!this.classifier) return;
+      let n = 0;
+      for (const t of tracks) {
+        if (n >= 2) break;
+        if (t.cls === 'person') continue;
+        if (!(t.fineN === 0 || (t.hits - t.fineAt >= 6 && t.fineN < 3))) continue;
+        const [x, y, w, h] = t.bbox;
+        if (w < 40 || h < 40) continue;
+        const W = canvas.width, H = canvas.height;
+        const side = Math.min(Math.max(w, h) * 1.15, W, H);
+        const sx = Math.min(Math.max(x + w / 2 - side / 2, 0), W - side);
+        const sy = Math.min(Math.max(y + h / 2 - side / 2, 0), H - side);
+        this.cropCanvas.getContext('2d').drawImage(canvas, sx, sy, side, side, 0, 0, 224, 224);
+        const preds = await this.classifier.classify(this.cropCanvas, 3);
+        t.fineN++; t.fineAt = t.hits; n++;
+        for (const p of preds) {
+          const name = fineName(p.className);
+          if (name && p.probability >= 0.15) t.votes[name] = (t.votes[name] || 0) + p.probability;
+        }
+      }
+    }
+    getFine(t) {
+      if (!t.fineN) return null;
+      const e = Object.entries(t.votes).sort((a, b) => b[1] - a[1])[0];
+      if (!e) return null;
+      const prob = e[1] / t.fineN;
+      return prob >= 0.35 && e[0] !== COCO[t.cls][0] ? { name: e[0], prob } : null;
+    }
+    async classifyWhole(canvas, exclude) {
+      if (!this.classifier) return [];
+      const preds = await this.classifier.classify(canvas, 5);
+      return preds.map(p => ({ name: fineName(p.className), prob: p.probability }))
+        .filter(x => x.name && x.prob >= 0.45 && !exclude.has(x.name));
+    }
+    async scanRegions(canvas, exclude, maxItems = 8) {
+      if (!this.classifier) return [];
+      const W = canvas.width, H = canvas.height, cw = W / 2, ch = H / 2;
+      const regions = [[0, 0, W, H], [W / 4, H / 4, cw, ch]];
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) regions.push([c * cw, r * ch, cw, ch]);
+      const ctx = this.cropCanvas.getContext('2d'), found = new Map();
+      for (const [x, y, w, h] of regions) {
+        ctx.drawImage(canvas, x, y, w, h, 0, 0, 224, 224);
+        const preds = await this.classifier.classify(this.cropCanvas, 4);
+        for (const p of preds) {
+          const name = fineName(p.className);
+          if (!name || exclude.has(name) || p.probability < 0.3) continue;
+          const cur = found.get(name);
+          if (!cur) found.set(name, { name, prob: p.probability, n: 1 });
+          else { cur.n++; cur.prob = Math.max(cur.prob, p.probability); }
+        }
+      }
+      // 只出現一次且信心偏低的結果較不可靠，直接捨棄
+      return [...found.values()].filter(f => f.n >= 2 || f.prob >= 0.45)
+        .sort((a, b) => b.prob - a.prob).slice(0, maxItems);
+    }
+    toExtra(x) {
+      return { key: 'x_' + x.name, cls: 'extra', name: x.name, category: '輔助判斷', conf: x.prob, level: this.level(x.prob),
+        fine: null, bbox: null, extra: true };
+    }
+    excludeSet(items) {
+      const ex = new Set(); items.forEach(i => { ex.add(i.name); if (i.fine) ex.add(i.fine); }); return ex;
+    }
+    level(c) { return c >= 0.8 ? 'high' : c >= 0.6 ? 'mid' : 'low'; }
+    levelText(l) { return { high: '把握高', mid: '把握中', low: '不太確定' }[l]; }
+
+    buildItems(tracks) {
+      return tracks.map(t => {
+        const conf = Tracker.avg(t), fine = this.getFine(t);
+        return { key: t.cls, cls: t.cls, name: COCO[t.cls][0], category: COCO[t.cls][1], conf,
+          level: this.level(conf), fine: fine ? fine.name : null, fineProb: fine ? fine.prob : 0, bbox: t.bbox, extra: false };
+      }).sort((a, b) => b.conf - a.conf);
+    }
+
+    /* ---------- 單次識別：連拍 5 幀投票 ---------- */
+    async startItemRecognition() {
+      if (this.busy || this.continuousMode) return;
+      if (!this.detector) return updateVoice('AI模型尚未載入完成，請稍候');
+      const video = await this.setupCamera(); if (!video) return;
+      this.busy = true; this.updateButtonState(true); this.updateModeIndicator('identifying');
+      updateVoice('正在識別，請拿穩不要移動...');
+      try {
+        this.tracker.reset();
+        let lastCanvas = null, quality = null;
+        for (let i = 0; i < 5; i++) {
+          const { canvas, dets } = await this.detectOnce(video);
+          if (i === 0) quality = this.analyzeQuality(canvas);
+          this.tracker.update(dets);
+          lastCanvas = canvas;
+          if (i < 4) await sleep(180);
+        }
+        const confirmed = this.tracker.tracks.filter(t => this.isConfirmed(t));
+        await this.refine(lastCanvas, confirmed);
+        const items = this.buildItems(confirmed);
+        const extras = (await this.scanRegions(lastCanvas, this.excludeSet(items))).map(x => this.toExtra(x));
+        this.shownItems = [...items, ...extras];
+        this.filterDisplayedItems();
+        this.drawBoxes(items);
+        items.slice(0, 3).forEach(i => this.addToHistory(i));
+
+        if (this.shownItems.length) {
+          let msg = '我看到：' + this.shownItems.slice(0, 4).map(i => this.describe(i)).join('、');
+          if (items.some(i => DANGEROUS.has(i.cls))) msg += '。請小心尖銳或高溫物品';
+          if (quality.warnings.length) msg += '。提醒：' + quality.warnings[0];
+          updateVoice(msg);
+        } else {
+          updateVoice(quality.warnings.length ? '沒有看清楚。' + quality.warnings.join('，')
+            : '沒有辨識到物品，請靠近一點，並把物品放在畫面中央');
+        }
+        $('cameraOverlay').textContent = quality.warnings.length ? '⚠️ ' + quality.warnings[0] : '鏡頭就緒';
+      } catch (e) {
+        console.error('識別失敗', e); updateVoice('識別失敗，請重試');
+      } finally {
+        this.busy = false; this.updateButtonState(false); this.updateModeIndicator('idle');
+      }
+    }
+
+    describe(i) {
+      let s = i.name;
+      if (i.fine) s += `（像是${i.fine}）`;
+      if (i.extra || i.level === 'low') s = '可能是' + s;
+      return s;
+    }
+
+    /* ---------- 連續識別 ---------- */
+    async toggleContinuousMode() { this.continuousMode ? this.stopContinuousMode() : await this.startContinuousMode(); }
+    async startContinuousMode() {
+      if (this.busy) return;
+      if (!this.detector) return updateVoice('AI模型尚未載入完成');
+      const video = await this.setupCamera(); if (!video) return;
+      this.continuousMode = true; this.tracker.reset(); this.announced.clear(); this.liveExtras = [];
+      this.updateModeIndicator('identifying'); this.updateButtonState(true, true);
+      updateVoice('開啟連續識別，有新的物品出現時我會告訴您');
+      $('continuousBtn').innerHTML = '<span class="button-icon">⏹️</span><span class="button-text">停止識別</span>';
+      this.continuousLoop(video);
+    }
+    stopContinuousMode(silent) {
+      this.continuousMode = false; this.updateModeIndicator('idle'); this.updateButtonState(false);
+      if (!silent) updateVoice('已停止連續識別');
+      $('continuousBtn').innerHTML = '<span class="button-icon">🔄</span><span class="button-text">連續識別</span>';
+      $('recognitionOverlay').innerHTML = '';
+    }
+    async continuousLoop(video) {
+      let tick = 0;
+      while (this.continuousMode) {
+        try {
+          const { canvas, dets } = await this.detectOnce(video);
+          this.tracker.update(dets, 4);
+          const live = this.tracker.tracks.filter(t => t.miss <= 1 && this.isConfirmed(t));
+          await this.refine(canvas, live);
+          const items = this.buildItems(live);
+          if (tick % 6 === 0) this.liveExtras = (await this.scanRegions(canvas, this.excludeSet(items), 5)).map(x => this.toExtra(x));
+          const ex = (this.liveExtras || []).filter(e => !this.excludeSet(items).has(e.name));
+          this.shownItems = [...items, ...ex]; this.filterDisplayedItems(); this.drawBoxes(items);
+          if (++tick % 8 === 1) {
+            const q = this.analyzeQuality(canvas);
+            $('cameraOverlay').textContent = q.warnings.length ? '⚠️ ' + q.warnings[0] : '連續識別中';
+          }
+          this.announceNew(items);
+        } catch (e) { console.error('連續識別錯誤', e); await sleep(1500); }
+        await sleep(250);
+      }
+    }
+    announceNew(items) {
+      const now = Date.now();
+      if (now - this.lastSpeechTime < 3500) return;
+      const fresh = items.filter(i => i.level !== 'low' && now - (this.announced.get(i.key) || 0) > 20000);
+      if (!fresh.length) return;
+      fresh.slice(0, 3).forEach(i => { this.announced.set(i.key, now); this.addToHistory(i); });
+      let msg = '看到：' + fresh.slice(0, 3).map(i => this.describe(i)).join('、');
+      if (fresh.some(i => DANGEROUS.has(i.cls))) msg += '。請小心';
+      updateVoice(msg); this.lastSpeechTime = now;
+    }
+
+    /* ---------- 畫面顯示 ---------- */
+    drawBoxes(items) {
+      const overlay = $('recognitionOverlay'), video = $('video');
+      overlay.innerHTML = '';
+      const vw = video.videoWidth, vh = video.videoHeight, dw = video.clientWidth, dh = video.clientHeight;
+      if (!vw || !vh) return;
+      const scale = Math.min(dw / vw, dh / vh), ox = (dw - vw * scale) / 2, oy = (dh - vh * scale) / 2;
+      for (const it of items) {
+        if (!it.bbox) continue;
+        const [bx, by, bw, bh] = it.bbox, w = bw * scale, h = bh * scale;
+        let x = ox + bx * scale; const y = oy + by * scale;
+        if (this.mirrored) x = dw - x - w;
+        const box = document.createElement('div');
+        box.className = 'bounding-box ' + it.level;
+        box.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+        const label = document.createElement('div');
+        label.className = 'bounding-label';
+        label.style.cssText = `left:${x}px;top:${Math.max(y, 16)}px`;
+        label.textContent = `${it.name}${it.fine ? '·' + it.fine : ''} ${Math.round(it.conf * 100)}%`;
+        overlay.appendChild(box); overlay.appendChild(label);
+      }
+    }
+    filterDisplayedItems() {
+      const term = $('searchInput').value.trim().toLowerCase();
+      const list = this.shownItems.filter(i => {
+        const okCat = this.currentCategory === '全部' || i.category === this.currentCategory;
+        const okTerm = !term || i.name.toLowerCase().includes(term) || (i.cls || '').toLowerCase().includes(term) ||
+          (i.fine || '').toLowerCase().includes(term);
+        return okCat && okTerm;
+      });
+      this.renderItems(list);
+    }
+    renderItems(items) {
+      const box = $('itemsContainer');
+      $('itemCount').textContent = items.length;
+      if (!items.length) {
+        box.innerHTML = `<div class="item-card" style="background:#f1f2f6;color:#636e72;grid-column:1/-1;">
+          <div class="item-name">未識別到物品</div><div class="item-confidence">請靠近、補光，或調整嚴格度</div></div>`;
+        return;
+      }
+      box.innerHTML = items.map((i, idx) => `
+        <div class="item-card lv-${i.level}${i.extra ? ' extra' : ''}" data-idx="${idx}">
+          <div class="item-name">${i.extra ? '可能：' : ''}${esc(i.name)}</div>
+          ${i.fine ? `<div class="item-fine">像是${esc(i.fine)}</div>` : ''}
+          <div class="item-confidence">${this.levelText(i.level)} ${Math.round(i.conf * 100)}%</div>
+          <div class="category-tag">${esc(i.category)}</div>
+        </div>`).join('');
+      this._rendered = items;
+    }
+    speakItem(idx) {
+      const i = this._rendered && this._rendered[idx];
+      if (i) updateVoice(`這是${this.describe(i)}`);
+    }
+    initCategoryFilter() {
+      const c = $('categoryFilter');
+      c.innerHTML = ['全部', ...CATEGORIES].map(k => `<button class="category-btn ${k === '全部' ? 'active' : ''}" data-cat="${k}">${k}</button>`).join('');
+      c.onclick = e => {
+        const b = e.target.closest('.category-btn'); if (!b) return;
+        this.currentCategory = b.dataset.cat;
+        c.querySelectorAll('.category-btn').forEach(x => x.classList.toggle('active', x === b));
+        this.filterDisplayedItems();
+      };
+    }
+    updateButtonState(processing, keepContinuous) {
+      ['recognitionBtn', 'homeBtn', 'navBtn', 'continuousBtn'].forEach(id => {
+        const b = $(id); if (!b) return;
+        b.disabled = processing && !(keepContinuous && id === 'continuousBtn');
+      });
+    }
+    updateModeIndicator(mode) {
+      const m = { idle: ['mode-idle', '待機中'], identifying: ['mode-identifying', '識別物品中'],
+        navigating: ['mode-navigating', '導航中'], recording: ['mode-recording', '記錄中'] }[mode];
+      $('modeIndicator').className = 'mode-indicator ' + m[0]; $('currentMode').textContent = m[1];
+    }
+
+    /* ---------- 歷史記錄 ---------- */
+    addToHistory(i) {
+      this.history.unshift({ name: i.name + (i.fine ? `（${i.fine}）` : ''), category: i.category, timestamp: Date.now() });
+      if (this.history.length > this.maxHistory) this.history.length = this.maxHistory;
+      this.updateHistoryDisplay(); this.saveData();
+    }
+    updateHistoryDisplay() {
+      const el = $('historyList');
+      el.innerHTML = this.history.length ? this.history.map(i => `
+        <div class="history-item"><div>${esc(i.name)} (${esc(i.category)})</div><div class="history-time">${this.formatTime(i.timestamp)}</div></div>`).join('')
+        : '<div class="history-item">尚無記錄</div>';
+    }
+    formatTime(ts) {
+      const d = Date.now() - ts;
+      if (d < 60000) return '剛剛'; if (d < 3600000) return Math.floor(d / 60000) + '分鐘前';
+      if (d < 86400000) return Math.floor(d / 3600000) + '小時前';
+      return new Date(ts).toLocaleDateString('zh-TW');
+    }
+    toggleMemorySection() { const s = $('memorySection'); s.style.display = s.style.display === 'none' ? 'block' : 'none'; }
+    clearHistory() {
+      if (confirm('確定要清除所有識別記錄嗎？')) { this.history = []; this.updateHistoryDisplay(); this.saveData(); updateVoice('記錄已清除'); }
+    }
+
+    /* ---------- 語音設定與控制 ---------- */
+    refreshVoiceBtn() {
+      $('voiceToggleBtn').innerHTML = this.voiceEnabled
+        ? '<span class="button-icon">🔇</span><span class="button-text">關閉語音</span>'
+        : '<span class="button-icon">🔊</span><span class="button-text">開啟語音</span>';
+    }
+    setVoiceEnabled(on) {
+      this.voiceEnabled = on; this.refreshVoiceBtn(); this.saveData();
+      if (on) updateVoice('語音提示已開啟'); else { speechSynthesis.cancel(); $('voiceAlert').textContent = '語音提示已關閉'; }
+    }
+    initVoiceRecognition() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { $('voiceStatus').textContent = '此瀏覽器不支援語音辨識'; return false; }
+      const r = new SR();
+      r.continuous = true; r.interimResults = false; r.lang = 'zh-TW'; r.maxAlternatives = 1;
+      r.onstart = () => { this.isListening = true; $('voiceCommand').style.display = 'block'; $('voiceStatus').textContent = '聆聽中...'; };
+      r.onresult = e => {
+        // 避免把自己的語音播報當成命令
+        if (speaking || Date.now() - lastSpeechEnd < 1200) return;
+        this.processVoiceCommand(e.results[e.results.length - 1][0].transcript.trim());
+      };
+      r.onerror = e => { console.warn('語音辨識錯誤', e.error);
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') this.setVoiceControl(false, '麥克風權限被拒絕'); };
+      r.onend = () => {
+        this.isListening = false; $('voiceCommand').style.display = 'none';
+        if (this.voiceControlEnabled && !document.hidden) setTimeout(() => this.startVoiceRecognition(), 500);
+      };
+      this.voiceRecognition = r; return true;
+    }
+    startVoiceRecognition() {
+      if (this.voiceRecognition && !this.isListening && this.voiceControlEnabled) {
+        try { this.voiceRecognition.start(); } catch (e) { /* 已在執行 */ }
+      }
+    }
+    stopVoiceRecognition() {
+      if (this.voiceRecognition) { try { this.voiceRecognition.stop(); } catch (e) {} }
+      this.isListening = false; $('voiceCommand').style.display = 'none';
+    }
+    setVoiceControl(on, msg) {
+      this.voiceControlEnabled = on; $('voiceControlToggle').checked = on;
+      if (on) {
+        if (!this.voiceRecognition && !this.initVoiceRecognition()) { this.setVoiceControl(false); return; }
+        $('voiceStatus').textContent = '語音控制已開啟';
+        updateVoice('語音控制已開啟，您可以說「開始識別」或「這是什麼」');
+        setTimeout(() => this.startVoiceRecognition(), 2500);
+      } else {
+        this.stopVoiceRecognition(); $('voiceStatus').textContent = msg || '語音控制已關閉';
+      }
+    }
+    processVoiceCommand(text) {
+      for (const [type, keys] of VOICE_ORDER) {
+        if (keys.some(k => text.includes(k))) return this.executeVoiceCommand(type);
+      }
+      updateVoice(`我不太明白「${text}」，請說「幫助」了解我能做什麼`);
+    }
+    executeVoiceCommand(type) {
+      switch (type) {
+        case 'start': this.startItemRecognition(); break;
+        case 'continuous': this.toggleContinuousMode(); break;
+        case 'home': this.startNavigationHome(); break;
+        case 'setHome': this.setHomeLocation().catch(() => {}); break;
+        case 'stop':
+          if (this.continuousMode) this.stopContinuousMode();
+          else if (this.isNavigating) this.stopNavigation();
+          else updateVoice('目前沒有進行中的功能');
+          break;
+        case 'help': updateVoice('我可以幫您：識別物品、導航回家、設定家的位置。請說出您的需求'); break;
+        case 'voiceOff': this.setVoiceEnabled(false); break;
+        case 'voiceOn': this.setVoiceEnabled(true); break;
+        case 'repeat': updateVoice($('voiceAlert').textContent); break;
+      }
+    }
+
+    /* ---------- 定位與導航 ---------- */
+    setHomeLocation() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) { updateVoice('您的裝置不支援定位功能'); return reject('不支援'); }
+        this.updateModeIndicator('recording'); updateVoice('正在記錄家的位置，請保持GPS開啟...');
+        navigator.geolocation.getCurrentPosition(pos => {
+          this.homeLocation = { latitude: pos.coords.latitude, longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy, timestamp: Date.now() };
+          this.saveData(); $('homeStatus').textContent = '已設定';
+          updateVoice(`家的位置已記錄，精確度約${Math.round(pos.coords.accuracy)}公尺`);
+          this.updateModeIndicator('idle'); resolve(this.homeLocation);
+        }, err => {
+          const m = { 1: '請允許位置權限，或檢查GPS是否開啟', 2: '無法獲取位置，請移動到開闊處', 3: '定位超時，請重試' }[err.code] || '定位服務暫時無法使用';
+          updateVoice(m); this.updateModeIndicator('idle'); reject(m);
+        }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+      });
+    }
+    startNavigationHome() {
+      if (!this.homeLocation) return updateVoice('請先設定家的位置');
+      if (!navigator.geolocation) return updateVoice('您的裝置不支援導航功能');
+      if (this.isNavigating) return;
+      this.isNavigating = true; this.updateModeIndicator('navigating');
+      updateVoice('開始導航回家，請跟隨語音指引'); $('navigationPanel').style.display = 'block';
+      this.watchId = navigator.geolocation.watchPosition(p => this.updateNavigation(p),
+        () => updateVoice('GPS信號不穩定，請移動到開闊處'), { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
+      this.navTimeout = setTimeout(() => { if (this.isNavigating) { updateVoice('導航已超時，自動停止'); this.stopNavigation(true); } }, 30 * 60 * 1000);
+    }
+    updateNavigation(position) {
+      const info = this.calcNav(position.coords, this.homeLocation);
+      $('distanceDisplay').textContent = info.distance + ' 公尺';
+      $('directionArrow').textContent = ['↑','↗','→','↘','↓','↙','←','↖'][info.index];
+      const now = Date.now();
+      let msg;
+      if (info.distance < 10) { msg = '已到達家，導航結束'; $('turnInstruction').textContent = msg; this.stopNavigation(true); updateVoice(msg); return; }
+      msg = info.distance < 50 ? `快到家了，還有${info.distance}公尺，請往${info.direction}走`
+                               : `距離家${info.distance}公尺，約${info.eta}分鐘，請往${info.direction}方向前進`;
+      $('turnInstruction').textContent = msg;
+      if (now - this.lastNavSpeech > 8000) { updateVoice(msg); this.lastNavSpeech = now; }
+    }
+    calcNav(cur, target) {
+      const R = 6371000, rad = Math.PI / 180;
+      const p1 = cur.latitude * rad, p2 = target.latitude * rad;
+      const dp = (target.latitude - cur.latitude) * rad, dl = (target.longitude - cur.longitude) * rad;
+      const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+      const distance = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+      const y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+      const bearing = (Math.atan2(y, x) / rad + 360) % 360;
+      // 修正：原本的方向判斷會讓大部分角度都被判成「東北」
+      const index = Math.round(bearing / 45) % 8;
+      return { distance, index, direction: ['北','東北','東','東南','南','西南','西','西北'][index], eta: Math.ceil(distance / 1.4 / 60) };
+    }
+    stopNavigation(silent) {
+      if (this.watchId !== null) { navigator.geolocation.clearWatch(this.watchId); this.watchId = null; }
+      clearTimeout(this.navTimeout); this.isNavigating = false; this.updateModeIndicator('idle');
+      $('navigationPanel').style.display = 'none';
+      if (!silent) updateVoice('導航已停止');
+    }
+
+    /* ---------- 緊急聯絡 ---------- */
+    refreshEmergencyBtn() {
+      $('emergencySetText').textContent = this.emergencyNumber ? `緊急聯絡人：${this.emergencyNumber}（點此修改）` : '設定緊急聯絡人電話';
+    }
+    setEmergencyNumber() {
+      const v = prompt('請輸入緊急聯絡人電話（例如家人的手機）：', this.emergencyNumber || '');
+      if (v === null) return;
+      const n = v.trim();
+      if (n === '') { this.emergencyNumber = ''; }
+      else if (/^[0-9+\-#*]{3,20}$/.test(n)) { this.emergencyNumber = n; }
+      else return alert('電話格式不正確');
+      this.saveData(); this.refreshEmergencyBtn();
+    }
+    emergencyCall() {
+      const num = this.emergencyNumber || '119';
+      if (confirm(`是否要撥打 ${num}？`)) {
+        updateVoice(`正在撥打${num}`);
+        window.location.href = `tel:${num}`;
+      }
+    }
+  }
+
+  const app = new SmartAssistant();
+
+  /* ============ 事件綁定 ============ */
+  $('recognitionBtn').onclick = () => app.startItemRecognition();
+  $('continuousBtn').onclick = () => app.toggleContinuousMode();
+  $('homeBtn').onclick = () => app.setHomeLocation().catch(() => {});
+  $('navBtn').onclick = () => app.startNavigationHome();
+  $('repeatBtn').onclick = () => { const t = $('voiceAlert').textContent; if (t && app.voiceEnabled) updateVoice(t); };
+  $('voiceToggleBtn').onclick = () => app.setVoiceEnabled(!app.voiceEnabled);
+  $('memoryBtn').onclick = () => app.toggleMemorySection();
+  $('clearBtn').onclick = () => app.clearHistory();
+  $('emergencyBtn').onclick = () => app.emergencyCall();
+  $('emergencySetBtn').onclick = () => app.setEmergencyNumber();
+  $('voiceControlToggle').onchange = e => app.setVoiceControl(e.target.checked);
+  $('searchInput').oninput = () => app.filterDisplayedItems();
+  $('sensitivity').onchange = e => { app.sens = parseFloat(e.target.value); app.saveData(); app.filterDisplayedItems(); };
+  $('itemsContainer').onclick = e => { const c = e.target.closest('.item-card[data-idx]'); if (c) app.speakItem(+c.dataset.idx); };
+
+  window.addEventListener('online', () => updateVoice('網路已恢復'));
+  window.addEventListener('offline', () => updateVoice('網路已斷開，部分功能可能受影響'));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (app.continuousMode) app.stopContinuousMode(true);
+      if (app.voiceControlEnabled) app.stopVoiceRecognition();
+    } else if (app.voiceControlEnabled && !app.isListening) {
+      setTimeout(() => app.startVoiceRecognition(), 800);
+    }
+  });
+  window.addEventListener('beforeunload', () => { app.stopCamera(); app.stopVoiceRecognition(); if (app.isNavigating) app.stopNavigation(true); });
+  let started = false;
+  const boot = () => { if (!started) { started = true; app.initAll(); } };
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</body>
+</html>
